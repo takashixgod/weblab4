@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>ЛР4 — Матеріали Three.js (піраміди + орбіта світла, тіні від PointLight)</title>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- ЛОКАЛЬНЫЕ скрипты -->
+  <script src="./js/three.js"></script>
+  <script src="./js/TrackballControls.js"></script>
+  <script src="./js/dat.gui.js"></script>
+
+  <style>
+    html, body { margin:0; height:100%; background:#111; }
+    #caption {
+      position:fixed; left:10px; top:10px; z-index:10;
+      color:#eee; font:14px/1.4 Arial, sans-serif;
+      background:rgba(0,0,0,.35); padding:8px 10px; border-radius:8px;
+    }
+    #caption b { color:#9ecbff; }
+    canvas { display:block; }
+  </style>
+</head>
+<body>
+<div id="caption">
+  <b>ЛР4:</b> Матеріали в Three.js. Дві піраміди (Phong/Lambert) + кулька-джерело світла по орбіті. <b>Тіні тільки від PointLight</b>.
+</div>
+
+<script>
+(function(){
+
+  // ---------- СЦЕНА / РЕНДЕРЕР ----------
+  var scene = new THREE.Scene();
+
+  // ВАЖНО: тени работают только в WebGLRenderer
+  var renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setClearColor(new THREE.Color(0x202025));
+  renderer.shadowMap.enabled = true;
+  if (THREE.PCFSoftShadowMap) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  // ---------- КАМЕРА / КОНТРОЛЫ ----------
+  var camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+  camera.position.set(18, 12, 22);
+  camera.lookAt(scene.position);
+
+  var controls = new THREE.TrackballControls(camera, renderer.domElement);
+  controls.rotateSpeed = 3.0; controls.zoomSpeed = 1.2; controls.panSpeed = 0.8;
+
+  // ---------- БАЗОВОЕ ОСВЕЩЕНИЕ (без теней) ----------
+  var amb  = new THREE.AmbientLight(0x303030);  scene.add(amb);
+  var hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 0.6); scene.add(hemi);
+
+  // НЕМНОГО НАПРАВЛЕННОГО СВЕТА ДЛЯ ОБЪЁМА (БЕЗ ТЕНЕЙ!)
+  var dir = new THREE.DirectionalLight(0xffffff, 0.35);
+  dir.position.set(20,25,10);
+  // НЕ ВКЛЮЧАЕМ ТЕНИ У DirectionalLight, иначе будет 4 следа
+  // dir.castShadow = false; // по умолчанию false
+  scene.add(dir);
+
+  // ---------- ПОЛ (принимает тени) ----------
+  var planeGeo = new THREE.PlaneGeometry(60, 40);
+  var planeMat = new THREE.MeshLambertMaterial({color:0x808080, side:THREE.DoubleSide});
+  var plane = new THREE.Mesh(planeGeo, planeMat);
+  plane.rotation.x = -Math.PI/2;
+  plane.position.y = -2;
+  plane.receiveShadow = true;
+  scene.add(plane);
+
+  // ---------- ПИРАМИДЫ (бросают тени) ----------
+  function makePyramid(radius, height) { return new THREE.ConeGeometry(radius, height, 4); }
+  var geom = makePyramid(3,6);
+
+  var matPhong = new THREE.MeshPhongMaterial({
+    color: 0x8000ff, specular: 0x333333, shininess: 60,
+    transparent: true, opacity: 0.95, side: THREE.DoubleSide
+  });
+  var matLambert = new THREE.MeshLambertMaterial({
+    color: 0xffea00, transparent: true, opacity: 0.9, side: THREE.DoubleSide
+  });
+
+  var pLeft  = new THREE.Mesh(geom, matPhong);
+  pLeft.position.set(-5,4,0);
+  pLeft.castShadow = true;
+  scene.add(pLeft);
+
+  var pRight = new THREE.Mesh(geom, matLambert);
+  pRight.position.set( 5,4,0);
+  pRight.rotation.y = Math.PI/4;
+  pRight.castShadow = true;
+  scene.add(pRight);
+
+  // ---------- ЛЕТАЮЩАЯ СФЕРА-СВЕТ (PointLight) ----------
+  var lightColor = 0xffaa55;
+  var pointLight = new THREE.PointLight(lightColor, 1.7, 0, 2); // color, intensity, distance, decay
+  pointLight.castShadow = true; // только этот источник даёт тени
+  if (pointLight.shadow && pointLight.shadow.mapSize) {
+    pointLight.shadow.mapSize.width  = 1024;
+    pointLight.shadow.mapSize.height = 1024;
+    pointLight.shadow.bias = -0.0006; // уменьшает «акне»
+  }
+  scene.add(pointLight);
+
+  // Видимая «лампочка»
+  var bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 16, 12),
+    new THREE.MeshBasicMaterial({color: lightColor})
+  );
+  scene.add(bulb);
+
+  // Параметры орбиты
+  var orbit = { angle: 0, speed: 0.02, radius: 12, height: 6, bob: 0.0 };
+  function placeLight(){
+    var x = orbit.radius * Math.cos(orbit.angle);
+    var z = orbit.radius * Math.sin(orbit.angle);
+    var y = orbit.height + Math.sin(orbit.angle*2) * orbit.bob;
+    pointLight.position.set(x, y, z);
+    bulb.position.copy(pointLight.position);
+  }
+  placeLight();
+
+  // ---------- GUI ----------
+  var gui = new dat.GUI();
+
+  // Цвет/прозрачность пирамид
+  var gLeft = gui.addFolder('Піраміда 1 (Phong)');
+  var p1 = { color:'#8000ff', opacity:0.95 };
+  gLeft.addColor(p1, 'color').name('Колір').onChange(function(v){ matPhong.color = new THREE.Color(v); });
+  gLeft.add(p1, 'opacity', 0.1, 1.0, 0.01).name('Прозорість').onChange(function(v){ matPhong.opacity=v; matPhong.transparent = v<1.0; });
+  gLeft.open();
+
+  var gRight = gui.addFolder('Піраміда 2 (Lambert)');
+  var p2 = { color:'#ffea00', opacity:0.90 };
+  gRight.addColor(p2, 'color').name('Колір').onChange(function(v){ matLambert.color = new THREE.Color(v); });
+  gRight.add(p2, 'opacity', 0.1, 1.0, 0.01).name('Прозорість').onChange(function(v){ matLambert.opacity=v; matLambert.transparent = v<1.0; });
+  gRight.open();
+
+  // Положение пирамид
+  var posFolder = gui.addFolder('Позиція пірамід');
+  posFolder.add(pLeft.position,  'y', -5, 20, 0.1).name('Висота лівої');
+  posFolder.add(pRight.position, 'y', -5, 20, 0.1).name('Висота правої');
+  posFolder.open();
+
+  // Настройки PointLight (теневого источника)
+  var gLight = gui.addFolder('Світна куля (PointLight, тіні)');
+  var L = { color:'#ffaa55', intensity:1.7, radius:12, height:6, speed:0.02, bob:0.0, castShadow:true };
+  gLight.addColor(L, 'color').name('Колір').onChange(function(v){
+    pointLight.color = new THREE.Color(v); bulb.material.color = new THREE.Color(v);
+  });
+  gLight.add(L, 'intensity', 0, 5, 0.05).name('Яскравість').onChange(function(v){ pointLight.intensity = v; });
+  gLight.add(L, 'radius', 1, 40, 0.5).name('Радіус орбіти').onChange(function(){ orbit.radius = L.radius; placeLight(); });
+  gLight.add(L, 'height', -5, 20, 0.5).name('Висота світла').onChange(function(){ orbit.height = L.height; placeLight(); });
+  gLight.add(L, 'speed', 0, 0.2, 0.001).name('Швидкість').onChange(function(){ orbit.speed = L.speed; });
+  gLight.add(L, 'bob', 0, 5, 0.1).name('Підстрибування');
+  gLight.add(L, 'castShadow').name('Тіні від Point').onChange(function(v){ pointLight.castShadow = v; });
+  gLight.open();
+
+  // Немного контроля для Directional (без теней, для яркости)
+  var gDir = gui.addFolder('DirectionalLight (без тіней)');
+  var D = { intensity: dir.intensity };
+  gDir.add(D, 'intensity', 0, 2, 0.05).name('Яскравість').onChange(function(v){ dir.intensity = v; });
+  gDir.open();
+
+  // Анимация пирамид
+  var A = { rotate:true, speed:0.012 };
+  var gAnim = gui.addFolder('Анімація пірамід');
+  gAnim.add(A, 'rotate').name('Обертання');
+  gAnim.add(A, 'speed', 0.001, 0.05, 0.001).name('Швидкість');
+  gAnim.open();
+
+  // ---------- РЕНДЕР-ЦИКЛ ----------
+  function animate(){
+    requestAnimationFrame(animate);
+    orbit.angle += orbit.speed;
+    placeLight();
+
+    if (A.rotate){
+      pLeft.rotation.y  += A.speed;
+      pRight.rotation.y -= A.speed;
+    }
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  // ---------- РЕСАЙЗ ----------
+  window.addEventListener('resize', function(){
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    if (controls.handleResize) controls.handleResize();
+  });
+
+})();
+</script>
+</body>
+</html>
